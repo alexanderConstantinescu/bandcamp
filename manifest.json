@@ -1,0 +1,37 @@
+{
+  "manifest_version": 3,
+  "name": "Bandcamp Collection Overlap",
+  "version": "0.1.0",
+  "description": "On a Bandcamp track or album page, rank the fans who collected it by how many items they share with your own collection and wishlist.",
+  "icons": {
+    "48": "icons/icon.svg",
+    "96": "icons/icon.svg"
+  },
+  "permissions": ["storage"],
+  "host_permissions": [
+    "https://bandcamp.com/*",
+    "https://*.bandcamp.com/*"
+  ],
+  "background": {
+    "scripts": ["src/common.js", "src/background.js"]
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*.bandcamp.com/*"],
+      "js": ["src/common.js", "src/content.js", "src/fan_tags.js"],
+      "css": ["src/content.css"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Bandcamp Collection Overlap",
+    "default_popup": "src/popup.html",
+    "default_icon": "icons/icon.svg"
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "bandcamp-overlap@alexanderconstantinescu.github.io",
+      "strict_min_version": "127.0"
+    }
+  }
+}

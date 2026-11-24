@@ -1,0 +1,64 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <h1>Bandcamp Collection Overlap</h1>
+
+    <section id="permission" hidden>
+      <p class="warn">The extension has not been allowed to access bandcamp.com yet.</p>
+      <button id="grant" type="button">Allow access to bandcamp.com</button>
+    </section>
+
+    <form id="settings">
+      <label>
+        Your Bandcamp username
+        <input name="username" type="text" placeholder="e.g. a_constant" autocomplete="off" />
+        <small>The last part of <code>https://bandcamp.com/&lt;username&gt;</code>.</small>
+      </label>
+      <p id="whoami" class="muted"></p>
+
+      <label class="row">
+        <input name="includeWishlist" type="checkbox" />
+        Count wishlisted items as "in common"
+      </label>
+
+      <label class="row">
+        <input name="showTags" type="checkbox" />
+        Show item tags on fan pages
+      </label>
+
+      <label>
+        Max items fetched per fan
+        <input name="maxItemsPerFan" type="number" min="100" step="100" />
+      </label>
+
+      <label>
+        Parallel requests
+        <input name="concurrency" type="number" min="1" max="8" />
+      </label>
+
+      <label>
+        Cache fan libraries for (hours)
+        <input name="cacheTtlHours" type="number" min="0" step="1" />
+      </label>
+
+      <div class="actions">
+        <button type="submit">Save</button>
+        <button id="clear" type="button" class="secondary">Clear cache</button>
+      </div>
+      <p id="cache" class="muted"></p>
+      <p id="msg" class="muted"></p>
+    </form>
+
+    <p class="muted">
+      Open any Bandcamp track or album page and click
+      <em>Rank by overlap with my collection</em> next to “supported by”.
+    </p>
+
+    <script src="common.js"></script>
+    <script src="popup.js"></script>
+  </body>
+</html>

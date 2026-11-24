@@ -1,0 +1,37 @@
+body {
+  margin: 0;
+  padding: 12px 14px;
+  width: 300px;
+  font: 13px/1.4 system-ui, sans-serif;
+  color: #222;
+  background: #fff;
+}
+h1 { margin: 0 0 10px; font-size: 14px; }
+label { display: block; margin: 8px 0; font-weight: 600; }
+label.row { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+input[type="text"], input[type="number"] {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 3px;
+  padding: 4px 6px;
+  font: inherit;
+  border: 1px solid #aaa;
+  border-radius: 3px;
+}
+small { display: block; font-weight: 400; color: #666; }
+code { font-size: 11px; }
+.actions { display: flex; gap: 6px; margin-top: 10px; }
+button {
+  padding: 4px 10px;
+  font: inherit;
+  border: 1px solid #1da0c3;
+  border-radius: 3px;
+  background: #1da0c3;
+  color: #fff;
+  cursor: pointer;
+}
+button.secondary { background: #fff; color: #1da0c3; }
+.muted { color: #666; margin: 6px 0; }
+.warn { color: #b00020; }
+.ok { color: #1a7f37; }
