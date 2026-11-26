@@ -41,6 +41,12 @@
       </label>
 
       <label>
+        Minimum gap between requests (ms)
+        <input name="requestIntervalMs" type="number" min="0" max="5000" step="50" />
+        <small>Raise this if fans get skipped with “rate limiting” errors.</small>
+      </label>
+
+      <label>
         Cache fan libraries for (hours)
         <input name="cacheTtlHours" type="number" min="0" step="1" />
       </label>

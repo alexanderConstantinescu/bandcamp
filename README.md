@@ -65,8 +65,21 @@ rank + render panel under "supported by"                                   (page
 - **Tags on fan pages** come from `GET /api/mobile/24/tralbum_details?tralbum_type=&tralbum_id=&band_id=`
   (the endpoint the Bandcamp mobile app uses; small JSON, no auth). Items are
   fetched lazily as they scroll into view, four at a time, and cached for a
-  week. New items that Bandcamp appends while scrolling are picked up by a
+  week. Collection items hold their text in `.collection-item-details-container`,
+  the client-rendered wishlist items in `.item-details-container`; the tag box
+  goes into whichever exists. New items that Bandcamp appends while scrolling are picked up by a
   `MutationObserver`.
+- **Hidden wishlists.** Many fans hide their wishlist (`wishlist_data.hidden`
+  on their fan page); the API then answers a bare `{"error": true}`. Such fans
+  are compared on their collection alone and marked "(wishlist hidden)" in the
+  table. Only a private *collection* makes a fan land in the skipped list.
+- **Rate limiting.** Bandcamp throttles bursts with HTTP 429. Every request
+  goes through one gate in the background script: at most one request starts
+  per "minimum gap", whatever the parallelism, and a 429/5xx pauses the gate
+  for everyone (for `Retry-After`, else 2 s/4 s/8 s) before the request is
+  retried, four attempts in all. The status line says how often Bandcamp
+  throttled the run. Fan libraries and "not public" answers are cached, so
+  re-running on the same page costs almost no requests.
 - Cross-origin requests have to come from the background script: content
   scripts obey the page's CORS rules and `bandcamp.com/api` sends no CORS
   headers, whereas an extension with host permissions is exempt.
@@ -78,7 +91,8 @@ rank + render panel under "supported by"                                   (page
 | Username | – | Your fan page slug. Auto-filled from the page when you are logged in. |
 | Count wishlisted items | on | Treat wishlist entries (yours or theirs) as items in common. |
 | Max items per fan | 3000 | Stop paging a fan's library after this many items; such fans show a `+` after their count. |
-| Parallel requests | 3 | Be gentle with Bandcamp; raise if it feels slow. |
+| Parallel requests | 2 | How many fans are compared at once. |
+| Minimum gap between requests | 400 ms | Enforced across *all* requests the extension makes (tag lookups on fan pages use a 100 ms gap, or this value if smaller). Raise it if fans get skipped with "rate limiting" errors. |
 | Show item tags on fan pages | on | Feature 2. |
 | Cache TTL | 24 h | Fan libraries are cached in `browser.storage.local`. "Clear cache" wipes them. |
 

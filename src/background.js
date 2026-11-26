@@ -12,19 +12,106 @@ const PAGE_SIZE = 500;
 // future makes the API start at the fan's newest item.
 const FUTURE_TOKEN = "9999999999:0:a::";
 
+// ---------- request pacing ----------
+// Bandcamp throttles bursts of API calls (HTTP 429). Every request made by
+// this file goes through one gate: at most one request *starts* every
+// `intervalMs`, whatever the content scripts' concurrency is, and a 429 or 5xx
+// pauses the gate for everyone before the request is retried with a growing
+// delay (honouring Retry-After when Bandcamp sends one).
+const MAX_ATTEMPTS = 4;
+const gate = {
+  intervalMs: BCO.DEFAULT_SETTINGS.requestIntervalMs,
+  nextAt: 0, // earliest time the next request may start
+  chain: Promise.resolve(), // serialises slot acquisition
+  throttled: 0, // 429/5xx responses seen since the background started
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+BCO.getSettings().then((s) => (gate.intervalMs = s.requestIntervalMs));
+browser.storage.onChanged.addListener((changes, area) => {
+  const next = changes.settings?.newValue?.requestIntervalMs;
+  if (area === "local" && Number.isFinite(next)) gate.intervalMs = next;
+});
+
+function acquireSlot(intervalMs = gate.intervalMs) {
+  const turn = gate.chain.then(async () => {
+    let wait;
+    // Re-check after sleeping: a 429 elsewhere may have pushed nextAt further out.
+    while ((wait = gate.nextAt - Date.now()) > 0) await sleep(wait);
+    gate.nextAt = Date.now() + intervalMs;
+  });
+  gate.chain = turn.catch(() => {});
+  return turn;
+}
+
+function pauseAll(ms) {
+  gate.nextAt = Math.max(gate.nextAt, Date.now() + ms);
+}
+
+function retryDelayMs(res, attempt) {
+  const retryAfter = Number(res.headers.get("Retry-After"));
+  if (retryAfter > 0) return Math.min(retryAfter * 1000, 60_000);
+  return Math.min(2000 * 2 ** (attempt - 1), 30_000); // 2 s, 4 s, 8 s, ...
+}
+
+class ApiError extends Error {
+  // unavailable: the resource exists but is not public (private collection,
+  // hidden wishlist, ...). Retrying will not help and callers may treat it
+  // as "nothing to see here" instead of a failure.
+  // transient: Bandcamp said come back later; callers should fail the fan.
+  constructor(message, { status = null, unavailable = false, transient = false } = {}) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.unavailable = unavailable;
+    this.transient = transient;
+  }
+}
+
+// opts.intervalMs overrides the gap this request reserves after itself.
+async function pacedFetch(url, init, { intervalMs } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    await acquireSlot(intervalMs);
+    const res = await fetch(url, { credentials: "omit", ...init });
+    if (res.status !== 429 && res.status < 500) return res;
+    gate.throttled++;
+    const delay = retryDelayMs(res, attempt);
+    pauseAll(delay);
+    if (attempt >= MAX_ATTEMPTS) {
+      throw new ApiError(
+        `Bandcamp is rate limiting us (HTTP ${res.status}), gave up after ${attempt} attempts`,
+        { status: res.status, transient: true }
+      );
+    }
+  }
+}
+
+async function parseJSON(res, url) {
+  if (res.status === 403 || res.status === 404) {
+    throw new ApiError(`not available (HTTP ${res.status})`, { status: res.status, unavailable: true });
+  }
+  if (!res.ok) throw new ApiError(`HTTP ${res.status} from ${url}`, { status: res.status });
+  const data = await res.json();
+  if (data && data.error) {
+    // Bandcamp answers a bare {"error": true} (HTTP 200) for hidden wishlists
+    // and private collections.
+    const msg = data.error_message || data.error_type;
+    throw new ApiError(msg || "not public (private or hidden)", { status: res.status, unavailable: !msg });
+  }
+  return data;
+}
+
 async function postJSON(url, body) {
-  const res = await fetch(url, {
+  const res = await pacedFetch(url, {
     method: "POST",
-    credentials: "omit",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
-  const data = await res.json();
-  if (data && data.error) {
-    throw new Error(data.error_message || data.error || `error from ${url}`);
-  }
-  return data;
+  return parseJSON(res, url);
+}
+
+async function getJSON(url, opts) {
+  return parseJSON(await pacedFetch(url, undefined, opts), url);
 }
 
 function unescapeAttr(s) {
@@ -48,7 +135,7 @@ function extractPageData(html) {
 // username -> { fanId, username, name, collectionCount, wishlistCount }
 async function resolveFan(username) {
   const url = BCO.fanUrl(username.trim().replace(/^@/, ""));
-  const res = await fetch(url, { credentials: "omit" });
+  const res = await pacedFetch(url);
   if (res.status === 404) throw new Error(`no Bandcamp fan named "${username}"`);
   if (!res.ok) throw new Error(`HTTP ${res.status} fetching ${url}`);
   const page = extractPageData(await res.text());
@@ -60,6 +147,7 @@ async function resolveFan(username) {
     name: fan.name,
     collectionCount: page.collection_data?.item_count ?? null,
     wishlistCount: page.wishlist_data?.item_count ?? null,
+    wishlistHidden: Boolean(page.wishlist_data?.hidden),
   };
 }
 
@@ -133,31 +221,46 @@ async function cachedSection(endpoint, fanId, maxItems, ttlMs) {
   const fresh = stored && Date.now() - stored.ts < ttlMs;
   // A truncated cache entry is only good enough if it was cut at >= the limit we want now.
   if (fresh && (!stored.truncated || stored.maxItems >= maxItems)) return stored;
-  const section = await fetchSection(endpoint, fanId, maxItems);
+  let section;
+  try {
+    section = await fetchSection(endpoint, fanId, maxItems);
+  } catch (err) {
+    if (!err.unavailable) throw err;
+    // Private collection / hidden wishlist: cache that as well, there is no
+    // point in asking again on the next run.
+    section = { items: [], truncated: false, hidden: true };
+  }
   const entry = { ...section, ts: Date.now(), maxItems };
   await browser.storage.local.set({ [key]: entry });
   return entry;
 }
 
-// fanId -> { collection: [...], wishlist: [...], truncated, fetchedAt }
+// fanId -> { collection: [...], wishlist: [...], wishlistHidden, truncated, fetchedAt }
+// Throws when the collection itself is private; a hidden wishlist (quite
+// common) just comes back empty with wishlistHidden set.
 async function getFanLibrary({ fanId, includeWishlist, maxItemsPerFan, cacheTtlHours }) {
   const ttlMs = (cacheTtlHours ?? 24) * 3600 * 1000;
   const max = maxItemsPerFan ?? 3000;
   const collection = await cachedSection("collection_items", fanId, max, ttlMs);
+  if (collection.hidden) throw new ApiError("collection is private", { unavailable: true });
   const wishlist = includeWishlist
     ? await cachedSection("wishlist_items", fanId, max, ttlMs)
     : { items: [], truncated: false, ts: Date.now() };
   return {
     collection: collection.items,
     wishlist: wishlist.items,
+    wishlistHidden: Boolean(wishlist.hidden),
     truncated: collection.truncated || wishlist.truncated,
     fetchedAt: Math.min(collection.ts, wishlist.ts),
   };
 }
 
 // Tags of one track/album via the (public) mobile API. Cached for a week:
-// tags practically never change.
+// tags practically never change. These are small GETs fired as items scroll
+// into view, so they get a shorter gap than the library paging (never longer
+// than the configured one).
 const TAGS_TTL_MS = 7 * 24 * 3600 * 1000;
+const TAGS_INTERVAL_MS = 100;
 async function getTralbumTags({ tralbumType, tralbumId, bandId }) {
   const key = `tags:${tralbumType}${tralbumId}`;
   const stored = (await browser.storage.local.get(key))[key];
@@ -166,10 +269,7 @@ async function getTralbumTags({ tralbumType, tralbumId, bandId }) {
   const params = new URLSearchParams({ tralbum_type: tralbumType, tralbum_id: String(tralbumId) });
   if (bandId) params.set("band_id", String(bandId));
   const url = `${API}/mobile/24/tralbum_details?${params}`;
-  const res = await fetch(url, { credentials: "omit" });
-  if (!res.ok) throw new Error(`HTTP ${res.status} from ${url}`);
-  const data = await res.json();
-  if (data?.error) throw new Error(data.error_message || String(data.error));
+  const data = await getJSON(url, { intervalMs: Math.min(gate.intervalMs, TAGS_INTERVAL_MS) });
   const tags = (data.tags || []).map((t) => ({
     name: t.name,
     norm: t.norm_name,
@@ -218,8 +318,8 @@ browser.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return false;
   }
   handler(msg).then(
-    (result) => sendResponse({ ok: true, result }),
-    (err) => sendResponse({ ok: false, error: err?.message || String(err) })
+    (result) => sendResponse({ ok: true, result, throttled: gate.throttled }),
+    (err) => sendResponse({ ok: false, error: err?.message || String(err), throttled: gate.throttled })
   );
   return true; // keep the channel open for the async response
 });

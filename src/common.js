@@ -12,8 +12,13 @@ const BCO = {
     // Stop paging through a fan's collection/wishlist after this many items.
     // Keeps a handful of fans with 10k+ item collections from dominating the run.
     maxItemsPerFan: 3000,
-    // How many fans are fetched in parallel.
-    concurrency: 3,
+    // How many fans are fetched in parallel. Bandcamp throttles bursts
+    // (HTTP 429), so this stays low; the request gap below is what really
+    // bounds the request rate.
+    concurrency: 2,
+    // Minimum time between two requests to bandcamp.com, across everything
+    // the extension does (enforced in the background script).
+    requestIntervalMs: 400,
     // Fan libraries are cached in browser.storage.local for this long.
     cacheTtlHours: 24,
     // Show each item's tags on fan pages (collection / wishlist grids).
@@ -43,10 +48,15 @@ const BCO = {
     return node;
   },
 
+  // How many throttled (HTTP 429/5xx) responses the background has seen so
+  // far; updated from every response envelope so UIs can mention it.
+  throttled: 0,
+
   // Ask the background script to do something; throws on error.
   async call(type, payload = {}) {
     const r = await browser.runtime.sendMessage({ type, ...payload });
     if (!r) throw new Error("no response from the background script");
+    if (Number.isFinite(r.throttled)) BCO.throttled = r.throttled;
     if (!r.ok) throw new Error(r.error);
     return r.result;
   },

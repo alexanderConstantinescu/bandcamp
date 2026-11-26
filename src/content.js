@@ -94,7 +94,7 @@
   const state = {
     running: false,
     cancelled: false,
-    results: [], // { fan, total, bothOwned, matches, truncated }
+    results: [], // { fan, total, bothOwned, matches, truncated, wishlistHidden }
     skipped: [], // { fan, error }
     me: null,
     collectors: [],
@@ -207,7 +207,10 @@
         img ? el("img", { src: img, alt: "", width: "28", height: "28" }) : null,
         el("a", { href: BCO.fanUrl(r.fan.username), target: "_blank", rel: "noopener", text: r.fan.name }),
         r.fan.name !== r.fan.username ? el("span", { class: "bco-muted", text: ` ${r.fan.username}` }) : null,
-        r.fan.review ? el("span", { class: "bco-badge", title: r.fan.review, text: "review" }) : null
+        r.fan.review ? el("span", { class: "bco-badge", title: r.fan.review, text: "review" }) : null,
+        r.wishlistHidden
+          ? el("span", { class: "bco-muted", title: "This fan hides their wishlist; only their collection was compared", text: " (wishlist hidden)" })
+          : null
       );
       const details = el("tr", { class: "bco-details", "data-fan-id": String(r.fan.fanId), hidden: open.has(String(r.fan.fanId)) ? null : "" },
         el("td", { colspan: "5" }, renderMatches(r))
@@ -319,7 +322,10 @@
       const me = await call("resolveFan", { username });
       state.me = me;
 
-      setStatus(`Loading your collection (${me.collectionCount ?? "?"} items) and wishlist (${me.wishlistCount ?? "?"} items)…`);
+      setStatus(
+        `Loading your collection (${me.collectionCount ?? "?"} items)` +
+          (me.wishlistHidden ? " (your wishlist is hidden)…" : ` and wishlist (${me.wishlistCount ?? "?"} items)…`)
+      );
       const myLib = await call("getFanLibrary", { fanId: me.fanId, ...settings });
       const mine = buildIndex(myLib, settings.includeWishlist);
 
@@ -334,8 +340,14 @@
       });
       state.collectors = collectors.filter((c) => c.fanId !== me.fanId);
 
+      const throttledBefore = BCO.throttled;
+      const throttleNote = () => {
+        const n = BCO.throttled - throttledBefore;
+        return n ? ` · Bandcamp throttled us ${n}×, slowing down` : "";
+      };
       const label = () =>
         `Compared ${state.done}/${state.collectors.length} collectors against your ${mine.items.size} items` +
+        throttleNote() +
         (state.cancelled ? " (cancelling…)" : "");
       setStatus(label());
       scheduleRender();
@@ -348,7 +360,7 @@
             const lib = await call("getFanLibrary", { fanId: fan.fanId, ...settings });
             const theirs = buildIndex(lib, settings.includeWishlist);
             const o = overlap(mine, theirs);
-            state.results.push({ fan, ...o, truncated: lib.truncated });
+            state.results.push({ fan, ...o, truncated: lib.truncated, wishlistHidden: lib.wishlistHidden });
           } catch (err) {
             state.skipped.push({ fan, error: err.message || String(err) });
           }
@@ -362,7 +374,8 @@
       setStatus(
         (state.cancelled ? "Cancelled. " : "Done. ") +
           `${state.results.length} collectors compared against ${mine.items.size} items of yours` +
-          (settings.includeWishlist ? " (collection + wishlist)." : " (collection only).")
+          (settings.includeWishlist ? " (collection + wishlist)." : " (collection only).") +
+          throttleNote()
       );
       scheduleRender();
     } catch (err) {

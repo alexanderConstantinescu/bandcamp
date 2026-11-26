@@ -44,7 +44,9 @@
 
   function annotate(container) {
     if (container.dataset.bcoTags) return;
-    const details = container.querySelector(".collection-item-details-container");
+    // Collection items wrap their text in .collection-item-details-container,
+    // the client-rendered wishlist items in .item-details-container.
+    const details = container.querySelector(".collection-item-details-container, .item-details-container");
     if (!details) return;
     container.dataset.bcoTags = "pending";
     const box = el("div", { class: "bco-tags bco-tags-loading", text: "loading tags…" });

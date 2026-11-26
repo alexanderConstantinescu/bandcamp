@@ -30,6 +30,7 @@ async function load() {
   form.includeWishlist.checked = s.includeWishlist;
   form.maxItemsPerFan.value = s.maxItemsPerFan;
   form.concurrency.value = s.concurrency;
+  form.requestIntervalMs.value = s.requestIntervalMs;
   form.cacheTtlHours.value = s.cacheTtlHours;
   form.showTags.checked = s.showTags;
   showCache();
@@ -41,7 +42,8 @@ async function resolve(username) {
   whoami.className = "muted";
   try {
     const me = await BCO.call("resolveFan", { username });
-    whoami.textContent = `✓ ${me.name} (${me.username}): ${me.collectionCount ?? "?"} items, ${me.wishlistCount ?? "?"} wishlisted`;
+    const wishlist = me.wishlistHidden ? "wishlist hidden" : `${me.wishlistCount ?? "?"} wishlisted`;
+    whoami.textContent = `✓ ${me.name} (${me.username}): ${me.collectionCount ?? "?"} items, ${wishlist}`;
     whoami.className = "ok";
   } catch (err) {
     whoami.textContent = `✗ ${err.message}`;
@@ -64,7 +66,8 @@ form.addEventListener("submit", async (ev) => {
     username: form.username.value.trim().replace(/^@/, ""),
     includeWishlist: form.includeWishlist.checked,
     maxItemsPerFan: Math.max(100, Number(form.maxItemsPerFan.value) || 3000),
-    concurrency: Math.min(8, Math.max(1, Number(form.concurrency.value) || 3)),
+    concurrency: Math.min(8, Math.max(1, Number(form.concurrency.value) || 2)),
+    requestIntervalMs: Math.min(5000, Math.max(0, Number(form.requestIntervalMs.value) || 0)),
     cacheTtlHours: Math.max(0, Number(form.cacheTtlHours.value) || 0),
     showTags: form.showTags.checked,
   };
